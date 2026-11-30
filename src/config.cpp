@@ -771,7 +771,7 @@ namespace config {
     {
       2,  // vk.tune (default: ll - low latency)
       2,  // vk.rc_mode (default: cbr)
-      2,  // vk.quality (default: 2 = balanced, 1 = speed, 3 = quality)
+      -1,  // vk.quality (default: -1 = auto-balanced, 0+ = direct driver level)
     },
 
     {},  // capture
@@ -1758,13 +1758,23 @@ namespace config {
     int_f(vars, "vk_rc_mode", video.vk.rc_mode);
     std::string vk_quality;
     string_f(vars, "vk_quality", vk_quality);
-    static const std::unordered_map<std::string_view, int> vk_quality_map = {
-      {"speed"sv, 1},
-      {"balanced"sv, 2},
-      {"quality"sv, 3}
-    };
-    if (auto it = vk_quality_map.find(vk_quality); it != vk_quality_map.end()) {
-      video.vk.quality = it->second;
+    if (!vk_quality.empty()) {
+      // Named presets: speed = 0, balanced = -1 (auto), quality = -2 (max)
+      static const std::unordered_map<std::string_view, int> vk_quality_map = {
+        {"speed"sv, 0},
+        {"balanced"sv, -1},
+        {"quality"sv, -2}
+      };
+      if (auto it = vk_quality_map.find(vk_quality); it != vk_quality_map.end()) {
+        video.vk.quality = it->second;
+      } else {
+        // Try parsing as numeric value (direct driver level)
+        try {
+          video.vk.quality = std::stoi(vk_quality);
+        } catch (...) {
+          BOOST_LOG(warning) << "Invalid vk_quality value: "sv << vk_quality << ", using default"sv;
+        }
+      }
     }
 
     string_f(vars, "capture", video.capture);

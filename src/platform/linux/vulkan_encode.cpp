@@ -484,37 +484,30 @@ namespace vk {
         ctx->rc_min_rate = 0;
       }
 
-      // Map quality preset to driver's quality range (same abstraction as VAAPI)
-      // 1 = speed, 2 = balanced (default), 3 = quality
-      // Note: Vulkan quality is 0 = fastest, higher = slower/better quality
-      int quality_preset = config::video.vk.quality;
-      if (quality_preset > 0 && ctx->hw_frames_ctx) {
+      // Quality level configuration:
+      // -1 = auto-balanced (max/2), -2 = max quality, 0+ = direct driver level
+      int quality_setting = config::video.vk.quality;
+      if (ctx->hw_frames_ctx) {
         // Reuse FFmpeg's Vulkan instance and device instead of creating new ones
         auto *frames_ctx = (AVHWFramesContext *) ctx->hw_frames_ctx->data;
         auto *dev_ctx = (AVHWDeviceContext *) frames_ctx->device_ref->data;
         auto *vk_ctx = (AVVulkanDeviceContext *) dev_ctx->hwctx;
 
-        // Calculate target quality based on preset
         uint32_t max_quality = 0;
         uint32_t target_quality = 0;
-        const char *preset_name = "speed";
 
-        // First pass: get max quality to calculate target
+        // First pass: get max quality level from driver
         if (query_and_validate_quality_level(ctx->codec_id, vk_ctx, 0, &max_quality).has_value()) {
-          switch (quality_preset) {
-            default:
-            case 1:  // speed (level 0 = fastest)
-              target_quality = 0;
-              preset_name = "speed";
-              break;
-            case 2:  // balanced (middle level)
-              target_quality = max_quality / 2;
-              preset_name = "balanced";
-              break;
-            case 3:  // quality (max level = best quality)
-              target_quality = max_quality;
-              preset_name = "quality";
-              break;
+          // Determine target quality based on setting
+          if (quality_setting == -1) {
+            // Auto-balanced: use middle of range
+            target_quality = max_quality / 2;
+          } else if (quality_setting == -2) {
+            // Max quality
+            target_quality = max_quality;
+          } else if (quality_setting >= 0) {
+            // Direct driver level, clamped to valid range
+            target_quality = std::min(static_cast<uint32_t>(quality_setting), max_quality);
           }
 
           // Validate the calculated target quality level
@@ -523,7 +516,8 @@ namespace vk {
           if (validated_quality && *validated_quality == target_quality) {
             av_dict_set_int(options, "quality", *validated_quality, 0);
             BOOST_LOG(info) << "[vulkan] Encoder quality set to "sv << *validated_quality
-                            << " ("sv << preset_name << "), driver range: 0-"sv << max_quality;
+                            << " ("sv << (quality_setting == -1 ? "balanced" : quality_setting == -2 ? "quality" : quality_setting == 0 ? "speed" : "custom")
+                            << "), driver range: 0-"sv << max_quality;
           } else {
             BOOST_LOG(warning) << "[vulkan] Quality level "sv << target_quality
                                << " is not supported by the driver; using default"sv;
